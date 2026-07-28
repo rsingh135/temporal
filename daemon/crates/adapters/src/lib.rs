@@ -5,6 +5,7 @@
 //! window geometry). Extraction is synchronous and blocking — the daemon runs
 //! it inside `spawn_blocking`.
 
+pub mod banish;
 mod chrome;
 mod editor;
 mod generic;

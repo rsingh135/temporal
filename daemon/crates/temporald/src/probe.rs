@@ -26,6 +26,12 @@ pub enum ProbeCommand {
     Summon { text: String },
     /// Rehydrate a stored workspace by id (no exclusions).
     Rehydrate { workspace_id: String },
+    /// Preview which running apps a banish would quit (non-destructive).
+    /// Pass the bundle ids to keep as trailing args.
+    BanishPreview { keep: Vec<String> },
+    /// Freeze, then quit every running app not in the keep set (destructive).
+    /// Pass the bundle ids to keep as trailing args.
+    Banish { keep: Vec<String> },
     /// Screen Recording / Accessibility permission diagnostics.
     Status,
     /// Delete old workspace records.
@@ -78,6 +84,10 @@ pub async fn run_probe(socket_path: &Path, command: ProbeCommand) -> Result<()> 
                 payload: RehydrationPayload { workspace, excluded_node_ids: Vec::new() },
             }
         }
+        ProbeCommand::BanishPreview { keep } => {
+            IpcRequest::BanishPreview { keep_bundle_ids: keep.clone() }
+        }
+        ProbeCommand::Banish { keep } => IpcRequest::Banish { keep_bundle_ids: keep.clone() },
         ProbeCommand::Status => IpcRequest::PermissionStatus,
         ProbeCommand::Prune { older_than_days, keep_latest } => {
             if older_than_days.is_none() && keep_latest.is_none() {
@@ -115,6 +125,18 @@ pub async fn run_probe(socket_path: &Path, command: ProbeCommand) -> Result<()> 
             }
             IpcResponse::RehydratePreview { nodes } => {
                 eprintln!("({} nodes previewed)", nodes.len());
+                break;
+            }
+            IpcResponse::BanishPreview { closing } => {
+                eprintln!("({} apps would be quit)", closing.len());
+                break;
+            }
+            IpcResponse::BanishComplete { frozen_workspace_id, closed, failures } => {
+                eprintln!(
+                    "froze {frozen_workspace_id}; closed {} app(s), {} failure(s)",
+                    closed.len(),
+                    failures.len()
+                );
                 break;
             }
             IpcResponse::FreezeStarted { .. }
