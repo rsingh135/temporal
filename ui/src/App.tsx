@@ -129,7 +129,9 @@ function NodeRow(props: {
             <span className="node-glyph">{ADAPTER_GLYPHS[props.node.adapter]}</span>
             <div className="node-text">
                 <span className="node-title">
-                    {props.node.appName} — {props.node.windowTitle}
+                    {props.speculative || props.node.windowTitle.trim() === ""
+                        ? props.node.appName
+                        : `${props.node.appName} — ${props.node.windowTitle}`}
                     {props.speculative && <span className="node-badge">＋ will open</span>}
                 </span>
                 <span className="node-detail">
