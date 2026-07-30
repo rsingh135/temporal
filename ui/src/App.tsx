@@ -51,6 +51,35 @@ function nodeDetail(node: WindowNode): string {
     }
 }
 
+/** One expandable child of a window: a browser tab, a terminal working dir, or
+ *  an editor open file. `secondary` is the muted second line (the URL / tty /
+ *  full path). */
+type SubItem = { primary: string; secondary?: string };
+
+/** The children worth revealing when a window is expanded — the individual
+ *  tabs of a browser, the shells of a terminal, the open files of an editor.
+ *  Empty for windows with nothing to drill into (generic, an editor with no
+ *  captured files), which is how NodeRow decides whether it's expandable. */
+function nodeSubItems(node: WindowNode): SubItem[] {
+    const p = node.payload;
+    switch (p.kind) {
+        case "browser":
+            return p.tabs.map((t) => ({ primary: t.title.trim() || t.url, secondary: t.url }));
+        case "terminal":
+            return p.tabs.map((t) => ({ primary: t.cwd, secondary: t.tty }));
+        case "editor":
+            return p.openFiles.map((f) => ({ primary: baseName(f), secondary: f }));
+        case "generic":
+            return [];
+    }
+}
+
+/** Last path segment of a `/`-separated path, for a compact open-file label. */
+function baseName(path: string): string {
+    const trimmed = path.replace(/\/+$/, "");
+    return trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;
+}
+
 function permissionBannerText(p: { screenRecording: boolean; accessibility: boolean }): string | null {
     const missing: string[] = [];
     if (!p.screenRecording) missing.push("Screen Recording");
@@ -110,10 +139,14 @@ function NodeRow(props: {
     excluded: boolean;
     focused: boolean;
     speculative: boolean;
+    expanded: boolean;
     preflight?: PreflightNode;
     onToggle: () => void;
+    onToggleExpand: () => void;
 }) {
     const issues = props.preflight?.issues ?? [];
+    const subItems = nodeSubItems(props.node);
+    const expandable = subItems.length > 0;
     const classes = [
         "node",
         props.excluded && "excluded",
@@ -123,27 +156,60 @@ function NodeRow(props: {
     ]
         .filter(Boolean)
         .join(" ");
+    // A chevron button inside a <label> would otherwise toggle the checkbox;
+    // preventDefault stops that so the click only expands/collapses.
+    const handleExpand = (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        props.onToggleExpand();
+    };
     return (
-        <label className={classes}>
-            <input type="checkbox" checked={!props.excluded} onChange={props.onToggle} />
-            <span className="node-glyph">{ADAPTER_GLYPHS[props.node.adapter]}</span>
-            <div className="node-text">
-                <span className="node-title">
-                    {props.speculative || props.node.windowTitle.trim() === ""
-                        ? props.node.appName
-                        : `${props.node.appName} — ${props.node.windowTitle}`}
-                    {props.speculative && <span className="node-badge">＋ will open</span>}
-                </span>
-                <span className="node-detail">
-                    {props.speculative ? "not currently running" : nodeDetail(props.node)}
-                </span>
-                {issues.map((issue, i) => (
-                    <span className="node-issue" key={i}>
-                        ⚠ {issue}
+        <div className="node-wrap">
+            <label className={classes}>
+                <input type="checkbox" checked={!props.excluded} onChange={props.onToggle} />
+                <span className="node-glyph">{ADAPTER_GLYPHS[props.node.adapter]}</span>
+                <div className="node-text">
+                    <span className="node-title">
+                        {props.speculative || props.node.windowTitle.trim() === ""
+                            ? props.node.appName
+                            : `${props.node.appName} — ${props.node.windowTitle}`}
+                        {props.speculative && <span className="node-badge">＋ will open</span>}
                     </span>
-                ))}
-            </div>
-        </label>
+                    <span className="node-detail">
+                        {props.speculative ? "not currently running" : nodeDetail(props.node)}
+                    </span>
+                    {issues.map((issue, i) => (
+                        <span className="node-issue" key={i}>
+                            ⚠ {issue}
+                        </span>
+                    ))}
+                </div>
+                {expandable && (
+                    <button
+                        type="button"
+                        className="node-expand"
+                        aria-expanded={props.expanded}
+                        aria-label={props.expanded ? "Collapse" : `Show ${subItems.length} items`}
+                        title={props.expanded ? "Collapse" : `Show ${subItems.length} items`}
+                        onClick={handleExpand}
+                    >
+                        {props.expanded ? "▾" : "▸"}
+                    </button>
+                )}
+            </label>
+            {expandable && props.expanded && (
+                <ul className="node-subitems">
+                    {subItems.map((item, i) => (
+                        <li className="node-subitem" key={i}>
+                            <span className="node-subitem-primary">{item.primary}</span>
+                            {item.secondary && item.secondary !== item.primary && (
+                                <span className="node-subitem-secondary">{item.secondary}</span>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
     );
 }
 
@@ -164,6 +230,7 @@ export function App() {
     const [searching, setSearching] = useState(false);
     const [phase, setPhase] = useState<Phase>({ kind: "searching" });
     const [excluded, setExcluded] = useState<Set<string>>(new Set());
+    const [expanded, setExpanded] = useState<Set<string>>(new Set());
     const [preview, setPreview] = useState<Map<string, PreflightNode>>(new Map());
     const [selectedIndex, setSelectedIndex] = useState(0);
     const [stagingIndex, setStagingIndex] = useState(0);
@@ -227,6 +294,7 @@ export function App() {
         const unlisten = listen("panel-shown", () => {
             setPhase({ kind: "searching" });
             setExcluded(new Set());
+            setExpanded(new Set());
             setQuery("");
             runQuery("");
             checkPermissions();
@@ -324,6 +392,7 @@ export function App() {
 
     const stage = (candidate: QueryCandidate) => {
         setExcluded(new Set());
+        setExpanded(new Set());
         setStagingIndex(0);
         setPreview(new Map());
         setPhase({ kind: "staging", candidate });
@@ -354,6 +423,18 @@ export function App() {
         });
     };
 
+    const setNodeExpanded = (nodeId: string, want: boolean) => {
+        setExpanded((prev) => {
+            if (prev.has(nodeId) === want) return prev;
+            const next = new Set(prev);
+            if (want) next.add(nodeId);
+            else next.delete(nodeId);
+            return next;
+        });
+    };
+
+    const toggleExpanded = (nodeId: string) => setNodeExpanded(nodeId, !expanded.has(nodeId));
+
     const onSearchKey = (key: string) => {
         if (key === "Escape") hidePanel();
         else if (key === "ArrowDown") {
@@ -377,6 +458,14 @@ export function App() {
             e.preventDefault();
             const node = nodes[stagingIndex];
             if (node) toggleExcluded(node.nodeId);
+        } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            const node = nodes[stagingIndex];
+            if (node && nodeSubItems(node).length > 0) setNodeExpanded(node.nodeId, true);
+        } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            const node = nodes[stagingIndex];
+            if (node) setNodeExpanded(node.nodeId, false);
         } else if (e.key === "Escape") {
             setPhase({ kind: "searching" });
         }
@@ -448,8 +537,10 @@ export function App() {
                                 speculative={(phase.candidate.speculativeNodeIds ?? []).includes(
                                     node.nodeId,
                                 )}
+                                expanded={expanded.has(node.nodeId)}
                                 preflight={preview.get(node.nodeId)}
                                 onToggle={() => toggleExcluded(node.nodeId)}
+                                onToggleExpand={() => toggleExpanded(node.nodeId)}
                             />
                         ))}
                     </div>
