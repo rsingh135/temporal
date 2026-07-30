@@ -36,6 +36,16 @@ const ADAPTER_GLYPHS: Record<AdapterKind, string> = {
     generic: "▫️",
 };
 
+/** Detail line for a speculative (not-yet-open) node. A deep-linked catalog
+ *  launch is a one-tab browser node — show its target so the user sees the
+ *  exact page that will open, not just "will open". */
+function speculativeDetail(node: WindowNode): string {
+    if (node.payload.kind === "browser" && node.payload.tabs.length === 1) {
+        return node.payload.tabs[0].url;
+    }
+    return "not currently running";
+}
+
 /** Short human label for a node's captured state, shown in the staging list. */
 function nodeDetail(node: WindowNode): string {
     const p = node.payload;
@@ -133,7 +143,7 @@ function NodeRow(props: {
                     {props.speculative && <span className="node-badge">＋ will open</span>}
                 </span>
                 <span className="node-detail">
-                    {props.speculative ? "not currently running" : nodeDetail(props.node)}
+                    {props.speculative ? speculativeDetail(props.node) : nodeDetail(props.node)}
                 </span>
                 {issues.map((issue, i) => (
                     <span className="node-issue" key={i}>
