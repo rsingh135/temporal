@@ -15,10 +15,20 @@ body,
     overflow: hidden;
 }
 
+/* Transparent gutter around the panel. The window itself is opaque-square to
+   the compositor, so the panel's drop shadow would be clipped hard at the
+   window edge (a square outline) if the panel filled the window. The gutter
+   gives the shadow room to fade to nothing before that edge. */
+#root {
+    display: flex;
+    padding: 34px;
+}
+
 .panel {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    height: 100vh;
     padding: 14px;
     gap: 10px;
     border-radius: 18px;
@@ -30,10 +40,11 @@ body,
     -webkit-backdrop-filter: blur(42px) saturate(185%);
     backdrop-filter: blur(42px) saturate(185%);
     border: 1px solid rgba(255, 255, 255, 0.1);
-    /* Outer depth shadow + a bright top rim and faint full-perimeter hairline
-       for the glass edge. */
+    /* Depth shadow, kept small enough to fade out within the #root gutter so it
+       is never clipped by the window edge, plus a bright top rim and faint
+       full-perimeter hairline for the glass edge. */
     box-shadow:
-        0 32px 80px rgba(0, 0, 0, 0.5),
+        0 8px 24px rgba(0, 0, 0, 0.45),
         inset 0 1px 0 rgba(255, 255, 255, 0.16),
         inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
     color: #f2f2f5;
