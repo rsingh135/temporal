@@ -30,13 +30,25 @@ async fn read_frame(stream: &mut UnixStream) -> Result<Option<Vec<u8>>, String> 
     Ok(Some(payload))
 }
 
-/// True when the response type ends a request's stream (mirrors the daemon's
-/// response contract; probe.rs uses the same set).
+/// True when a response frame ends a request's stream. Defined by exclusion:
+/// only the handful of *intermediate* frames (streamed progress / per-node
+/// results) keep the connection open; every other response is terminal.
+///
+/// The connection stays open across requests, so if a terminal response type is
+/// not recognized the shell blocks on `read_frame` forever and the UI hangs.
+/// An allowlist silently did exactly that whenever a terminal type was added
+/// (banish-preview/-complete, and previously rehydrate-preview and
+/// permission-status). A denylist of the small, stable set of streaming frames
+/// cannot regress that way, and an unparseable frame is treated as terminal so
+/// a malformed response ends the request rather than hanging it.
 fn is_terminal(response_json: &str) -> bool {
     let t = serde_json::from_str::<serde_json::Value>(response_json)
         .ok()
         .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string));
-    matches!(t.as_deref(), Some("pong" | "done" | "error" | "query-results"))
+    !matches!(
+        t.as_deref(),
+        Some("freeze-started" | "rehydrate-started" | "progress" | "node-result")
+    )
 }
 
 /// Sends one request; emits each response frame as a `daemon-response` event
