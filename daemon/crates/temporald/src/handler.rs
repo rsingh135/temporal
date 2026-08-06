@@ -451,7 +451,15 @@ impl DaemonHandler {
         })
         .await;
         match closing {
-            Ok(closing) => Self::respond(&responder, IpcResponse::BanishPreview { closing }).await,
+            Ok(closing) => {
+                let n = closing.len();
+                Self::respond(&responder, IpcResponse::BanishPreview { closing }).await;
+                Self::respond(
+                    &responder,
+                    IpcResponse::Done { message: format!("banish preview: {n} app(s) would be quit") },
+                )
+                .await;
+            }
             Err(join_err) => Self::error(&responder, "E_INTERNAL", join_err).await,
         }
     }
