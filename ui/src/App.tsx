@@ -338,19 +338,23 @@ export function App() {
         setPhase({ kind: "busy", label: "Checking what would close…" });
         sendRequest({ type: "banish-preview", keepBundleIds: keep })
             .then((responses) => {
-                const last = responses.at(-1);
-                if (last?.type === "banish-preview") {
-                    if (last.closing.length === 0) {
+                const result = [...responses]
+                    .reverse()
+                    .find((r) => r.type === "banish-preview" || r.type === "error");
+                if (result?.type === "banish-preview") {
+                    if (result.closing.length === 0) {
                         setPhase({
                             kind: "feedback",
                             ok: true,
                             message: "Nothing to banish — no other apps are running.",
                         });
                     } else {
-                        setPhase({ kind: "banish-confirm", keep, closing: last.closing, candidate });
+                        setPhase({ kind: "banish-confirm", keep, closing: result.closing, candidate });
                     }
-                } else if (last?.type === "error") {
-                    setPhase({ kind: "feedback", ok: false, message: last.message });
+                } else if (result?.type === "error") {
+                    setPhase({ kind: "feedback", ok: false, message: result.message });
+                } else {
+                    setPhase({ kind: "feedback", ok: false, message: "unexpected daemon response" });
                 }
             })
             .catch((e) => setPhase({ kind: "feedback", ok: false, message: String(e) }));
