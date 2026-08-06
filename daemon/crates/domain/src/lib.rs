@@ -7,6 +7,7 @@
 //! original F#/Fable codec (see tests/wire_compat.rs).
 
 pub mod catalog;
+pub mod deeplink;
 pub mod geometry;
 pub mod grouping;
 pub mod planning;
