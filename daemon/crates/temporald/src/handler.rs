@@ -444,6 +444,79 @@ impl DaemonHandler {
         }
     }
 
+    async fn handle_banish_preview(&self, keep_bundle_ids: Vec<String>, responder: Responder) {
+        let keep: std::collections::HashSet<String> = keep_bundle_ids.into_iter().collect();
+        let closing = tokio::task::spawn_blocking(move || {
+            temporal_adapters::banish::quittable_apps(&keep)
+        })
+        .await;
+        match closing {
+            Ok(closing) => {
+                let n = closing.len();
+                Self::respond(&responder, IpcResponse::BanishPreview { closing }).await;
+                Self::respond(
+                    &responder,
+                    IpcResponse::Done { message: format!("banish preview: {n} app(s) would be quit") },
+                )
+                .await;
+            }
+            Err(join_err) => Self::error(&responder, "E_INTERNAL", join_err).await,
+        }
+    }
+
+    /// Freezes the current desktop first (so the banish is reversible by
+    /// rehydrating the returned snapshot), then quits every running app not in
+    /// the keep set. System agents and Temporal's own processes are spared by
+    /// the adapter regardless of the keep set.
+    async fn handle_banish(&self, keep_bundle_ids: Vec<String>, responder: Responder) {
+        Self::respond(
+            &responder,
+            IpcResponse::Progress {
+                stage: "freeze".into(),
+                detail: "saving current desktop".into(),
+                percent: 10,
+            },
+        )
+        .await;
+        let frozen_workspace_id = match self.freeze_core(None).await {
+            Ok((workspace_id, _)) => workspace_id,
+            Err(FreezeError::Storage(e)) => return Self::error(&responder, "E_STORAGE", e).await,
+            Err(FreezeError::Internal(e)) => return Self::error(&responder, "E_INTERNAL", e).await,
+        };
+        Self::respond(
+            &responder,
+            IpcResponse::Progress {
+                stage: "banish".into(),
+                detail: "quitting apps".into(),
+                percent: 60,
+            },
+        )
+        .await;
+        let keep: std::collections::HashSet<String> = keep_bundle_ids.into_iter().collect();
+        let outcome =
+            tokio::task::spawn_blocking(move || temporal_adapters::banish::banish(&keep)).await;
+        match outcome {
+            Ok(outcome) => {
+                info!(
+                    frozen = %frozen_workspace_id,
+                    closed = outcome.closed.len(),
+                    failures = outcome.failures.len(),
+                    "banish finished"
+                );
+                Self::respond(
+                    &responder,
+                    IpcResponse::BanishComplete {
+                        frozen_workspace_id,
+                        closed: outcome.closed,
+                        failures: outcome.failures,
+                    },
+                )
+                .await;
+            }
+            Err(join_err) => Self::error(&responder, "E_INTERNAL", join_err).await,
+        }
+    }
+
     async fn handle_permission_status(&self, responder: Responder) {
         let screen_recording = temporal_macos_ffi::permissions::preflight().screen_recording;
         let accessibility = temporal_macos_ffi::ax::is_trusted();
@@ -498,6 +571,12 @@ impl DaemonHandler {
             IpcRequest::Rehydrate { payload } => self.handle_rehydrate(payload, responder).await,
             IpcRequest::RehydratePreview { payload } => {
                 self.handle_rehydrate_preview(payload, responder).await
+            }
+            IpcRequest::BanishPreview { keep_bundle_ids } => {
+                self.handle_banish_preview(keep_bundle_ids, responder).await
+            }
+            IpcRequest::Banish { keep_bundle_ids } => {
+                self.handle_banish(keep_bundle_ids, responder).await
             }
             IpcRequest::PermissionStatus => self.handle_permission_status(responder).await,
             IpcRequest::Prune { older_than_unix_ms, keep_latest } => {

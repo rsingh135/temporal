@@ -265,6 +265,75 @@ button.approve:hover {
     background: #5d7bff;
 }
 
+/* Banish: destructive, so it reads as a warning, not a primary action. */
+button.banish {
+    color: #ffb4a2;
+    background: rgba(255, 90, 70, 0.12);
+}
+
+button.banish:hover {
+    background: rgba(255, 90, 70, 0.2);
+}
+
+button.banish-confirm {
+    background: #d1442f;
+    color: #fff;
+}
+
+button.banish-confirm:hover {
+    background: #e8543d;
+}
+
+.banish-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 2px 4px;
+}
+
+.banish-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: #ffb4a2;
+}
+
+.banish-subtitle {
+    font-size: 11px;
+    color: rgba(236, 236, 241, 0.5);
+    line-height: 1.4;
+}
+
+.banish-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.banish-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(255, 90, 70, 0.06);
+}
+
+.banish-item-name {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.banish-item-id {
+    font-size: 11px;
+    color: rgba(236, 236, 241, 0.4);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .feedback {
     flex: 1;
     display: flex;

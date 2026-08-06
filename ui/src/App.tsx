@@ -7,6 +7,7 @@ import type { QueryCandidate } from "./gen/QueryCandidate";
 import type { WindowNode } from "./gen/WindowNode";
 import type { AdapterKind } from "./gen/AdapterKind";
 import type { PreflightNode } from "./gen/PreflightNode";
+import type { BanishTarget } from "./gen/BanishTarget";
 import { relativeAge, scorePercent } from "./format";
 
 // ---------------------------------------------------------------------------
@@ -69,8 +70,18 @@ type NodeStatus = {
 type Phase =
     | { kind: "searching" }
     | { kind: "staging"; candidate: QueryCandidate }
+    | { kind: "banish-confirm"; keep: string[]; closing: BanishTarget[]; candidate: QueryCandidate }
     | { kind: "busy"; label: string; nodes?: NodeStatus[]; percent?: number }
     | { kind: "feedback"; ok: boolean; message: string };
+
+/** Distinct, non-empty bundle ids of the nodes the user is keeping (not
+ *  excluded) — the set banish must spare. */
+function keepBundleIds(candidate: QueryCandidate, excluded: Set<string>): string[] {
+    const ids = candidate.workspace.nodes
+        .filter((n) => !excluded.has(n.nodeId) && n.bundleId.length > 0)
+        .map((n) => n.bundleId);
+    return [...new Set(ids)];
+}
 
 // ---------------------------------------------------------------------------
 // Components
@@ -322,6 +333,62 @@ export function App() {
             .catch((e) => setPhase({ kind: "feedback", ok: false, message: String(e) }));
     };
 
+    // Ask the daemon which running apps a banish would quit for the current
+    // keep set, then show a hard confirmation before anything is closed.
+    const previewBanish = (candidate: QueryCandidate) => {
+        const keep = keepBundleIds(candidate, excluded);
+        setPhase({ kind: "busy", label: "Checking what would close…" });
+        sendRequest({ type: "banish-preview", keepBundleIds: keep })
+            .then((responses) => {
+                const result = [...responses]
+                    .reverse()
+                    .find((r) => r.type === "banish-preview" || r.type === "error");
+                if (result?.type === "banish-preview") {
+                    if (result.closing.length === 0) {
+                        setPhase({
+                            kind: "feedback",
+                            ok: true,
+                            message: "Nothing to banish — no other apps are running.",
+                        });
+                    } else {
+                        setPhase({ kind: "banish-confirm", keep, closing: result.closing, candidate });
+                    }
+                } else if (result?.type === "error") {
+                    setPhase({ kind: "feedback", ok: false, message: result.message });
+                } else {
+                    setPhase({ kind: "feedback", ok: false, message: "unexpected daemon response" });
+                }
+            })
+            .catch((e) => setPhase({ kind: "feedback", ok: false, message: String(e) }));
+    };
+
+    // Destructive: freezes the current desktop (daemon-side), then quits every
+    // app outside the keep set. The frozen snapshot id in the result is the undo.
+    const runBanish = (keep: string[]) => {
+        setPhase({ kind: "busy", label: "Freezing, then quitting apps…", percent: 0 });
+        sendRequest({ type: "banish", keepBundleIds: keep })
+            .then((responses) => {
+                const last = responses.at(-1);
+                if (last?.type === "banish-complete") {
+                    const closed = last.closed.length;
+                    const failed = last.failures.length;
+                    const undo = `Undo by rehydrating ${last.frozenWorkspaceId}.`;
+                    const summary =
+                        failed === 0
+                            ? `Banished ${closed} app${closed === 1 ? "" : "s"}. ${undo}`
+                            : `Banished ${closed}, ${failed} refused to quit: ${last.failures.join(
+                                  "; ",
+                              )}. ${undo}`;
+                    setPhase({ kind: "feedback", ok: failed === 0, message: summary });
+                } else if (last?.type === "error") {
+                    setPhase({ kind: "feedback", ok: false, message: last.message });
+                } else {
+                    setPhase({ kind: "feedback", ok: false, message: "unexpected daemon response" });
+                }
+            })
+            .catch((e) => setPhase({ kind: "feedback", ok: false, message: String(e) }));
+    };
+
     const stage = (candidate: QueryCandidate) => {
         setExcluded(new Set());
         setStagingIndex(0);
@@ -457,6 +524,13 @@ export function App() {
                         <button className="back" onClick={() => setPhase({ kind: "searching" })}>
                             ← Back
                         </button>
+                        <button
+                            className="banish"
+                            title="Freeze the current desktop, then quit every app not kept here"
+                            onClick={() => previewBanish(phase.candidate)}
+                        >
+                            ⊘ Banish others
+                        </button>
                         <button className="approve" onClick={() => rehydrate(phase.candidate)}>
                             Rehydrate{" "}
                             {
@@ -465,6 +539,40 @@ export function App() {
                                 ).length
                             }{" "}
                             windows
+                        </button>
+                    </div>
+                </>
+            )}
+            {phase.kind === "banish-confirm" && (
+                <>
+                    <div className="banish-header">
+                        <span className="banish-title">
+                            Quit {phase.closing.length} app
+                            {phase.closing.length === 1 ? "" : "s"}?
+                        </span>
+                        <span className="banish-subtitle">
+                            The current desktop is frozen first — undo by rehydrating that
+                            snapshot. Apps with unsaved work will prompt you to save.
+                        </span>
+                    </div>
+                    <div className="banish-list">
+                        {phase.closing.map((t) => (
+                            <div className="banish-item" key={t.bundleId}>
+                                <span className="banish-item-name">{t.appName}</span>
+                                <span className="banish-item-id">{t.bundleId}</span>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="footer">
+                        <button
+                            className="back"
+                            onClick={() => setPhase({ kind: "staging", candidate: phase.candidate })}
+                        >
+                            ← Cancel
+                        </button>
+                        <button className="banish-confirm" onClick={() => runBanish(phase.keep)}>
+                            Quit {phase.closing.length} app
+                            {phase.closing.length === 1 ? "" : "s"}
                         </button>
                     </div>
                 </>
