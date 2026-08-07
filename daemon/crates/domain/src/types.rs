@@ -144,6 +144,18 @@ pub struct PreflightNode {
     pub issues: Vec<String>,
 }
 
+/// One running application banish would (or would not) quit: the unit the
+/// workspace-diff preview lists and the user confirms before a destructive
+/// banish. `bundle_id` is a reverse-DNS app identifier; `app_name` is its
+/// display name for the confirmation surface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BanishTarget {
+    pub bundle_id: String,
+    pub app_name: String,
+}
+
 /// What a query candidate represents. `Group` and `Assembled` candidates
 /// carry an already-materialized workspace, so staging/rehydration treat
 /// every kind identically.
@@ -198,6 +210,14 @@ pub enum IpcRequest {
     Rehydrate { payload: RehydrationPayload },
     /// Dry-run a rehydration: report per-node preflight without launching.
     RehydratePreview { payload: RehydrationPayload },
+    /// Dry-run a banish: report which running apps would be quit for a given
+    /// keep set, without quitting anything. Non-destructive; the diff surface.
+    BanishPreview { keep_bundle_ids: Vec<String> },
+    /// Quit every running app whose bundle id is not in `keep_bundle_ids`,
+    /// after first freezing the current desktop so the action is reversible by
+    /// rehydrating the returned snapshot. Destructive: the UI must confirm.
+    /// System agents and Temporal's own processes are never quit regardless.
+    Banish { keep_bundle_ids: Vec<String> },
     /// Screen Recording / Accessibility permission check.
     PermissionStatus,
     /// Delete old workspace records. Exactly one field should be set.
@@ -220,6 +240,16 @@ pub enum IpcResponse {
     RehydrateStarted,
     /// Result of a RehydratePreview: what each included node would do.
     RehydratePreview { nodes: Vec<PreflightNode> },
+    /// Result of a BanishPreview: the running apps that a banish with the same
+    /// keep set would quit. Empty means nothing to close.
+    BanishPreview { closing: Vec<BanishTarget> },
+    /// Result of a Banish: the snapshot frozen before quitting (rehydrate it to
+    /// undo), the apps actually quit, and any that refused to quit in time.
+    BanishComplete {
+        frozen_workspace_id: String,
+        closed: Vec<BanishTarget>,
+        failures: Vec<String>,
+    },
     Progress { stage: String, detail: String, percent: i32 },
     /// One rehydrated node's outcome, streamed as each node finishes.
     NodeResult { node_id: String, app_name: String, ok: bool, message: Option<String> },

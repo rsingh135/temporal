@@ -10,8 +10,9 @@ use temporal_domain::wire::{
     request_from_wire, response_to_wire, tags_to_wire, workspace_from_wire, workspace_to_wire,
 };
 use temporal_domain::{
-    catalog, grouping, planning, tagging, AdapterKind, CandidateKind, IpcRequest, IpcResponse,
-    NodePayload, QueryCandidate, RehydrationPayload, WindowGeometry, WindowNode, WorkspaceState,
+    catalog, deeplink, grouping, planning, tagging, AdapterKind, BrowserTab, CandidateKind,
+    IpcRequest, IpcResponse, NodePayload, QueryCandidate, RehydrationPayload, WindowGeometry,
+    WindowNode, WorkspaceState,
 };
 use temporal_ipc::{Handler, Responder};
 use temporal_storage::{AppCatalogRecord, ItemRecord, Storage, WorkspaceRecord};
@@ -444,6 +445,79 @@ impl DaemonHandler {
         }
     }
 
+    async fn handle_banish_preview(&self, keep_bundle_ids: Vec<String>, responder: Responder) {
+        let keep: std::collections::HashSet<String> = keep_bundle_ids.into_iter().collect();
+        let closing = tokio::task::spawn_blocking(move || {
+            temporal_adapters::banish::quittable_apps(&keep)
+        })
+        .await;
+        match closing {
+            Ok(closing) => {
+                let n = closing.len();
+                Self::respond(&responder, IpcResponse::BanishPreview { closing }).await;
+                Self::respond(
+                    &responder,
+                    IpcResponse::Done { message: format!("banish preview: {n} app(s) would be quit") },
+                )
+                .await;
+            }
+            Err(join_err) => Self::error(&responder, "E_INTERNAL", join_err).await,
+        }
+    }
+
+    /// Freezes the current desktop first (so the banish is reversible by
+    /// rehydrating the returned snapshot), then quits every running app not in
+    /// the keep set. System agents and Temporal's own processes are spared by
+    /// the adapter regardless of the keep set.
+    async fn handle_banish(&self, keep_bundle_ids: Vec<String>, responder: Responder) {
+        Self::respond(
+            &responder,
+            IpcResponse::Progress {
+                stage: "freeze".into(),
+                detail: "saving current desktop".into(),
+                percent: 10,
+            },
+        )
+        .await;
+        let frozen_workspace_id = match self.freeze_core(None).await {
+            Ok((workspace_id, _)) => workspace_id,
+            Err(FreezeError::Storage(e)) => return Self::error(&responder, "E_STORAGE", e).await,
+            Err(FreezeError::Internal(e)) => return Self::error(&responder, "E_INTERNAL", e).await,
+        };
+        Self::respond(
+            &responder,
+            IpcResponse::Progress {
+                stage: "banish".into(),
+                detail: "quitting apps".into(),
+                percent: 60,
+            },
+        )
+        .await;
+        let keep: std::collections::HashSet<String> = keep_bundle_ids.into_iter().collect();
+        let outcome =
+            tokio::task::spawn_blocking(move || temporal_adapters::banish::banish(&keep)).await;
+        match outcome {
+            Ok(outcome) => {
+                info!(
+                    frozen = %frozen_workspace_id,
+                    closed = outcome.closed.len(),
+                    failures = outcome.failures.len(),
+                    "banish finished"
+                );
+                Self::respond(
+                    &responder,
+                    IpcResponse::BanishComplete {
+                        frozen_workspace_id,
+                        closed: outcome.closed,
+                        failures: outcome.failures,
+                    },
+                )
+                .await;
+            }
+            Err(join_err) => Self::error(&responder, "E_INTERNAL", join_err).await,
+        }
+    }
+
     async fn handle_permission_status(&self, responder: Responder) {
         let screen_recording = temporal_macos_ffi::permissions::preflight().screen_recording;
         let accessibility = temporal_macos_ffi::ax::is_trusted();
@@ -498,6 +572,12 @@ impl DaemonHandler {
             IpcRequest::Rehydrate { payload } => self.handle_rehydrate(payload, responder).await,
             IpcRequest::RehydratePreview { payload } => {
                 self.handle_rehydrate_preview(payload, responder).await
+            }
+            IpcRequest::BanishPreview { keep_bundle_ids } => {
+                self.handle_banish_preview(keep_bundle_ids, responder).await
+            }
+            IpcRequest::Banish { keep_bundle_ids } => {
+                self.handle_banish(keep_bundle_ids, responder).await
             }
             IpcRequest::PermissionStatus => self.handle_permission_status(responder).await,
             IpcRequest::Prune { older_than_unix_ms, keep_latest } => {
@@ -971,10 +1051,34 @@ fn compose_summoned(
         });
     }
 
+    // Web URLs seen anywhere in the pool (even below the node cutoff), so a
+    // catalog launch can be deep-linked to a relevant page the user actually
+    // visited. Built before `pool` is consumed by selection below.
+    let pool_web: Vec<deeplink::PoolUrl> = pool
+        .iter()
+        .filter_map(|sp| {
+            deeplink::web_host(&sp.dedup_key)
+                .map(|host| deeplink::PoolUrl { url: sp.dedup_key.clone(), host, score: sp.score })
+        })
+        .collect();
+
     // --- Dedup (live wins, else higher score), threshold, cap. ---
     let picks = select_item_picks(pool);
     let mut nodes = grouping::synthesize_nodes(picks);
     let item_count = nodes.len();
+
+    // URLs already materialized as real tab nodes: never deep-link a catalog
+    // launch to one of these (it would duplicate a window the user already has).
+    let mut deeplinked: std::collections::HashSet<String> = nodes
+        .iter()
+        .flat_map(|node| match &node.payload {
+            NodePayload::Browser { tabs, .. } => tabs
+                .iter()
+                .map(|t| t.url.split('#').next().unwrap_or(&t.url).to_string())
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect();
 
     // --- Catalog: apps to launch that the intent implies but aren't open. ---
     let mut present = temporal_macos_ffi::bundle::running_bundle_ids();
@@ -987,15 +1091,36 @@ fn compose_summoned(
     for cand in &catalog_picks {
         let node_id = format!("n{}", nodes.len());
         speculative_node_ids.push(node_id.clone());
-        nodes.push(WindowNode {
-            node_id,
-            bundle_id: cand.bundle_id.clone(),
-            app_name: cand.app_name.clone(),
-            window_title: String::new(),
-            geometry: WindowGeometry::default(),
-            adapter: AdapterKind::Generic,
-            payload: NodePayload::Generic,
-        });
+        // If the pool holds a relevant page for this app's domain, launch it to
+        // that exact URL (a Chrome tab) instead of opening the app blank. Each
+        // URL is consumed once so two picks never target the same page.
+        let node = match deeplink::enrich_launch(&cand.capabilities, &pool_web, &deeplinked) {
+            Some(url) => {
+                deeplinked.insert(url.clone());
+                WindowNode {
+                    node_id,
+                    bundle_id: temporal_adapters::CHROME_BUNDLE_ID.into(),
+                    app_name: cand.app_name.clone(),
+                    window_title: url.clone(),
+                    geometry: WindowGeometry::default(),
+                    adapter: AdapterKind::Chrome,
+                    payload: NodePayload::Browser {
+                        tabs: vec![BrowserTab { url, title: String::new() }],
+                        active_tab_index: 0,
+                    },
+                }
+            }
+            None => WindowNode {
+                node_id,
+                bundle_id: cand.bundle_id.clone(),
+                app_name: cand.app_name.clone(),
+                window_title: String::new(),
+                geometry: WindowGeometry::default(),
+                adapter: AdapterKind::Generic,
+                payload: NodePayload::Generic,
+            },
+        };
+        nodes.push(node);
     }
 
     if nodes.is_empty() {

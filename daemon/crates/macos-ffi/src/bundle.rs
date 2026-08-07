@@ -22,22 +22,26 @@ pub fn identify_pid(pid: i32) -> AppIdentity {
 /// the current Space. CGWindowList only sees the active Space, so adapter
 /// dispatch must use this instead.
 pub fn running_bundle_ids() -> std::collections::HashSet<String> {
-    let mut by_bundle_path: std::collections::HashMap<PathBuf, Option<String>> =
+    running_apps().into_iter().map(|i| i.bundle_id).collect()
+}
+
+/// Every distinct running .app bundle as a full identity (bundle id + display
+/// name + on-disk path), deduped by bundle root. Unlike `running_bundle_ids`
+/// this keeps the `bundle_path`, which banish needs to decide whether an app is
+/// a user app safe to quit or a protected system agent.
+pub fn running_apps() -> Vec<AppIdentity> {
+    let mut by_bundle_path: std::collections::HashMap<PathBuf, Option<AppIdentity>> =
         std::collections::HashMap::new();
-    let mut out = std::collections::HashSet::new();
     let pids =
         libproc::processes::pids_by_type(libproc::processes::ProcFilter::All).unwrap_or_default();
     for pid in pids {
         let Ok(exe) = libproc::proc_pid::pidpath(pid as i32) else { continue };
         let Some(bundle_root) = enclosing_app_bundle(Path::new(&exe)) else { continue };
-        let bundle_id = by_bundle_path
+        by_bundle_path
             .entry(bundle_root.clone())
-            .or_insert_with(|| read_bundle_identity(&bundle_root).map(|i| i.bundle_id));
-        if let Some(bundle_id) = bundle_id {
-            out.insert(bundle_id.clone());
-        }
+            .or_insert_with(|| read_bundle_identity(&bundle_root));
     }
-    out
+    by_bundle_path.into_values().flatten().collect()
 }
 
 fn identify_executable(exe: &Path, pid: i32) -> AppIdentity {
