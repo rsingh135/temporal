@@ -230,6 +230,58 @@ body,
     background: rgba(150, 120, 240, 0.18);
 }
 
+/* Expand/collapse a window's tabs. Chevron sits at the row's right edge and
+   overrides the global button chrome so it reads as an affordance, not a CTA. */
+.node-expand {
+    margin-left: auto;
+    flex: none;
+    padding: 2px 6px;
+    font-size: 11px;
+    line-height: 1;
+    border-radius: 6px;
+    color: rgba(236, 236, 241, 0.5);
+    background: transparent;
+}
+
+.node-expand:hover {
+    color: #ececf1;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+/* The revealed tab / working-dir / file list. Indented under the window row so
+   it reads as belonging to it; a hairline rail on the left reinforces nesting. */
+.node-subitems {
+    list-style: none;
+    margin: 2px 0 4px 44px;
+    padding-left: 10px;
+    border-left: 1px solid rgba(255, 255, 255, 0.1);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.node-subitem {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.node-subitem-primary {
+    font-size: 12px;
+    color: rgba(236, 236, 241, 0.85);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.node-subitem-secondary {
+    font-size: 11px;
+    color: rgba(236, 236, 241, 0.4);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .footer {
     display: flex;
     justify-content: space-between;
