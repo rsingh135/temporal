@@ -15,32 +15,89 @@ body,
     overflow: hidden;
 }
 
+/* Transparent gutter around the panel. The window itself is opaque-square to
+   the compositor, so the panel's drop shadow would be clipped hard at the
+   window edge (a square outline) if the panel filled the window. The gutter
+   gives the shadow room to fade to nothing before that edge. */
+#root {
+    display: flex;
+    padding: 34px;
+}
+
 .panel {
+    flex: 1;
+    /* Both needed: a flex item defaults to min-width/height:auto, which would
+       let long non-wrapping rows push the panel wider than the window (right
+       side clipped) instead of ellipsizing. Zero lets it shrink to the gutter. */
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    height: 100vh;
     padding: 14px;
     gap: 10px;
-    border-radius: 14px;
-    background: rgba(24, 24, 28, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-    color: #ececf1;
+    border-radius: 18px;
+    /* Liquid glass: a light tint over a heavy backdrop blur, so the desktop
+       reads through as frosted vibrancy rather than a flat card. The blur is
+       what makes it glass; the tint only keeps text legible over bright
+       wallpapers. */
+    background: rgba(30, 30, 36, 0.55);
+    -webkit-backdrop-filter: blur(42px) saturate(185%);
+    backdrop-filter: blur(42px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    /* Depth shadow, kept small enough to fade out within the #root gutter so it
+       is never clipped by the window edge, plus a bright top rim and faint
+       full-perimeter hairline for the glass edge. */
+    box-shadow:
+        0 8px 24px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+    color: #f2f2f5;
 }
 
 .omnibar {
     width: 100%;
-    padding: 12px 14px;
+    padding: 13px 16px 13px 44px;
     font-size: 17px;
     color: #f4f4f8;
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 10px;
+    background-color: rgba(255, 255, 255, 0.1);
+    /* Leading magnifier glyph, drawn inline so no markup change is needed. */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='0.5' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='16.5' y1='16.5' x2='21' y2='21'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: 15px center;
+    background-size: 17px;
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
     outline: none;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.omnibar:focus {
+    border-color: rgba(120, 150, 255, 0.55);
+    box-shadow:
+        0 0 0 3px rgba(96, 130, 255, 0.18),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .omnibar::placeholder {
-    color: rgba(236, 236, 241, 0.35);
+    color: rgba(236, 236, 241, 0.4);
+}
+
+/* Respect macOS "Reduce transparency": drop the blur and go near-opaque so the
+   panel stays legible without vibrancy. */
+@media (prefers-reduced-transparency: reduce) {
+    .panel {
+        background: rgba(28, 28, 32, 0.96);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    .omnibar {
+        background-color: rgba(255, 255, 255, 0.09);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 }
 
 .candidates,
