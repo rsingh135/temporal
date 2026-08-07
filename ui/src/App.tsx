@@ -62,10 +62,6 @@ function nodeDetail(node: WindowNode): string {
     }
 }
 
-function speculativeDetail(node: WindowNode): string {
-    return nodeDetail(node);
-}
-
 /** One expandable child of a window: a browser tab, a terminal working dir, or
  *  an editor open file. `secondary` is the muted second line (the URL / tty /
  *  full path). */
@@ -236,6 +232,7 @@ function NodeRow(props: {
             )}
         </div>
     );
+}
 
 function BusyNodeRow(props: { status: NodeStatus }) {
     const icon = props.status.state === "pending" ? "⏳" : props.status.state === "ok" ? "✓" : "✕";
