@@ -51,6 +51,10 @@ function nodeDetail(node: WindowNode): string {
     }
 }
 
+function speculativeDetail(node: WindowNode): string {
+    return nodeDetail(node);
+}
+
 /** One expandable child of a window: a browser tab, a terminal working dir, or
  *  an editor open file. `secondary` is the muted second line (the URL / tty /
  *  full path). */
@@ -176,7 +180,7 @@ function NodeRow(props: {
                         {props.speculative && <span className="node-badge">＋ will open</span>}
                     </span>
                     <span className="node-detail">
-                        {props.speculative ? "not currently running" : nodeDetail(props.node)}
+                        {props.speculative ? speculativeDetail(props.node) : nodeDetail(props.node)}
                     </span>
                     {issues.map((issue, i) => (
                         <span className="node-issue" key={i}>
